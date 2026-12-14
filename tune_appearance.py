@@ -34,6 +34,7 @@ def apply(kalman: dict, beta: float = 0.5, threshold: float = 0.3, max_missed: i
     main.MAX_MISSED_FRAMES = kalman["max_missed"]
     main.STD_ACC = kalman["std_acc"]
     main.X_STD_MEAS = main.Y_STD_MEAS = kalman["std_meas"]
+    main.APP_STD_ACC, main.APP_STD_MEAS = kalman["std_acc"], kalman["std_meas"]   # same noise for the appearance tracker
     main.APP_ALPHA, main.APP_BETA = 1 - beta, beta
     main.APP_THRESHOLD, main.APP_MAX_MISSED = threshold, max_missed
 

@@ -18,3 +18,6 @@ TrackEval/
 # Poids des détecteurs (téléchargés par ultralytics)
 *.pt
 *.onnx
+
+# Notes de travail locales (non rendues)
+HANDOFF.md

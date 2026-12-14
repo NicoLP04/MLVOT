@@ -1,9 +1,11 @@
 """Multi-object tracker: IoU + Hungarian (Part I), optionally guided by a Kalman filter (Part II).
 
-Part IV adds an appearance-aware tracker (Kalman + appearance descriptors).
+Part IV adds an appearance-aware tracker (Kalman + appearance descriptors, longer memory).
 
-Usage: python main.py [Yolov5s|Yolov5l|public-dataset] [--tracker iou|kalman|appearance]
-                     [--descriptor hist|cnn] [--show] [--video out.mp4] [--out file.txt]
+Usage: uv run main.py [Yolov5s|Yolov5l|public-dataset|yolo26x] [--tracker iou|kalman|appearance]
+                      [--descriptor hist|cnn|reid] [--interpolate]
+                      [--show] [--video out.mp4] [--out file.txt]
+Best tracker: uv run main.py yolo26x --tracker appearance   (HOTA 49.34)
 """
 import argparse
 import os
@@ -74,13 +76,13 @@ class Track:
 
 
 class KalmanTrack(Track):
-    def __init__(self, box: Box) -> None:
+    def __init__(self, box: Box, std_acc: float, x_std_meas: float, y_std_meas: float) -> None:
         super().__init__(box)
         left, top, self.width, self.height = box
         cx, cy = left + self.width / 2, top + self.height / 2
         self.kf = KalmanFilter(
-            dt=DT, u_x=U_X, u_y=U_Y, std_acc=STD_ACC,
-            x_std_meas=X_STD_MEAS, y_std_meas=Y_STD_MEAS,
+            dt=DT, u_x=U_X, u_y=U_Y, std_acc=std_acc,
+            x_std_meas=x_std_meas, y_std_meas=y_std_meas,
         )
         # Part II, 1.2: [x0, y0, vx0, vy0], with the detection centroid
         # and zero initial velocity. Each track owns its independent filter.
@@ -105,7 +107,7 @@ class AppearanceTrack(KalmanTrack):
     """Part IV: a Kalman track that also remembers what the person looks like."""
 
     def __init__(self, box: Box, feature: np.ndarray) -> None:
-        super().__init__(box)
+        super().__init__(box, APP_STD_ACC, APP_STD_MEAS, APP_STD_MEAS)   # its own Kalman noise
         self.feature = feature
 
     def update(self, box: Box, feature: np.ndarray) -> None:
@@ -198,13 +200,26 @@ def run_tracker(
             if use_appearance:
                 tracks.append(AppearanceTrack(boxes[j], frame_features[j]))
             elif use_kalman:
-                tracks.append(KalmanTrack(boxes[j]))
+                tracks.append(KalmanTrack(boxes[j], STD_ACC, X_STD_MEAS, Y_STD_MEAS))
             else:
                 tracks.append(Track(boxes[j]))
 
         yield frame, [t for t in tracks if t.missed == 0]
 
         tracks = [t for t in tracks if t.missed <= max_missed]
+
+
+def tracker_rows(
+    detections: dict[int, list[Box]], n_frames: int, use_kalman: bool,
+    features: dict[int, np.ndarray] | None = None,
+) -> list[tuple[int, int, Box]]:
+    """Run a whole tracker, return its rows (frame, track id, box), ids starting at 1."""
+    Track.next_id = 1
+    rows = []
+    for frame, tracks in run_tracker(detections, n_frames, use_kalman, features):
+        for t in tracks:   # copy now: the tracks change from one frame to the next
+            rows.append((frame, t.id, t.box))
+    return rows
 
 
 def interpolate(rows: list[tuple[int, int, Box]]) -> list[tuple[int, int, Box]]:
@@ -250,7 +265,6 @@ def draw_predictions(image: np.ndarray, tracks: list[KalmanTrack]) -> None:
 # ---------------------------------------------------------------------- main
 
 def main() -> None:
-    global STD_ACC, X_STD_MEAS, Y_STD_MEAS
     parser = argparse.ArgumentParser()
     parser.add_argument("--tracker", choices=("iou", "kalman", "appearance"), default="iou",
                         help="iou, iou with Kalman prediction, or Kalman + appearance (Part IV)")
@@ -269,7 +283,6 @@ def main() -> None:
     n_frames = max(detections)
     features = None
     if args.tracker == "appearance":
-        STD_ACC, X_STD_MEAS, Y_STD_MEAS = APP_STD_ACC, APP_STD_MEAS, APP_STD_MEAS
         features = get_features(args.det, args.descriptor, detections)
 
     video = None
