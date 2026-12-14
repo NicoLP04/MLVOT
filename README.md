@@ -18,7 +18,11 @@ Les paramètres du tracker se passent en arguments de commande.
 uv run main.py
 ```
 
-Par défaut : détections `Yolov5l`, export MOT dans `ADL-Rundle-6.txt`.
+Par défaut : détections `Yolov5l` (YOLO26x avec `--tracker appearance`, voir Partie IV),
+export MOT dans `ADL-Rundle-6.txt`.
+Le fichier `ADL-Rundle-6.txt` du dépôt est la sortie du meilleur tracker
+(`uv run main.py --tracker appearance`, HOTA 49.34) ; toute autre commande sans `--out`
+le remplace.
 Le mode par défaut est IOU. Pour utiliser IOU avec la prédiction Kalman :
 
 ```bash
@@ -26,7 +30,7 @@ uv run main.py --tracker kalman
 ```
 
 Les options `--show`, `--video`, `--out` et la source de détections sont
-disponibles dans les deux modes (`--tracker iou` ou `--tracker kalman`).
+disponibles dans tous les modes (`--tracker iou`, `kalman` ou `appearance`).
 
 Aucune activation manuelle de `.venv` n'est nécessaire.
 
@@ -50,10 +54,17 @@ Les dossiers parents des chemins `--out` et `--video` doivent déjà exister.
 ## Tracker avec apparence (Partie IV)
 
 ```bash
+uv run main.py --tracker appearance                     # meilleur tracker : YOLO26x + ReID, HOTA 49.34
 uv run main.py --tracker appearance --descriptor hist   # histogramme de couleurs (naïf)
 uv run main.py --tracker appearance --descriptor cnn    # MobileNetV3 pré-entraîné
-uv run main.py --tracker appearance --descriptor reid   # modèle de ré-identification YOLO26m-ReID (défaut)
 ```
+
+Les réglages par défaut de `--tracker appearance` sont ceux trouvés sur YOLO26x avec le
+ReID (voir Partie IV) : sans source de détections, ce mode lit donc les détections
+YOLO26x. Sur une autre source (`uv run main.py Yolov5l --tracker appearance`), ces
+réglages ne sont pas les meilleurs (46.71 contre 47.11 sur Yolov5l). Les tableaux
+histogramme / CNN / ReID sur Yolov5l utilisent les réglages trouvés sur Yolov5l,
+appliqués par `tune_appearance.py`.
 
 Les descripteurs des détections sont calculés une fois puis mis en cache dans
 `results/features/`. Le mode `cnn` télécharge les poids de MobileNetV3 au premier
@@ -66,7 +77,7 @@ premier lancement) :
 ```bash
 uv run detect.py                                   # -> ADL-Rundle-6/det/yolo26x/det.txt (conf >= 0.7)
 uv run main.py yolo26x --tracker kalman --out kalman_y26.txt
-uv run main.py yolo26x --tracker appearance --out app_y26.txt      # meilleur tracker : HOTA 49.34
+uv run main.py yolo26x --tracker appearance --out app_y26.txt      # = défaut de --tracker appearance
 ```
 
 `--interpolate` remplit les frames où une track n'a pas été vue (post-traitement
@@ -76,7 +87,7 @@ Vidéo de démonstration du meilleur tracker (boîtes observées colorées par i
 prédiction de Kalman en rouge fin ; `*.mp4` n'est pas versionné) :
 
 ```bash
-uv run main.py yolo26x --tracker appearance --video demo_final.mp4 --out final.txt
+uv run main.py --tracker appearance --video demo_final.mp4 --out final.txt
 ```
 
 ## Évaluation (Partie III)
@@ -85,19 +96,29 @@ TrackEval n'est pas versionné ; le cloner à la racine du dépôt :
 
 ```bash
 git clone https://github.com/JonathonLuiten/TrackEval.git
-taskset -c 0-3 uv run evaluate.py   # HOTA, IDF1, IDSW, FPS des trois trackers -> results/results.md (~2 min)
-uv run tune.py       # recherche d'hyperparamètres -> results/tuning.md (plusieurs minutes)
-uv run figures.py    # changements d'identité classés par cause + figures/E_*.png
 ```
 
-`evaluate.py` compare l'IoU (Partie I), Kalman (Partie II) et le tracker final
-(Partie IV) sur les quatre détections. Les descripteurs ReID sont mis en cache dans
-`results/features/` ; sans cache, leur calcul prend environ 10 min par détecteur.
-`figures.py [détections]` (YOLO26x par défaut) n'a pas besoin de TrackEval.
+Chaque chiffre et chaque figure de ce README sort d'une de ces commandes (les tableaux
+vont dans `results/`, les figures dans `figures/`) :
+
+| Commande | Ce qu'elle produit | Partie |
+|---|---|---|
+| `taskset -c 0-3 uv run evaluate.py` | IoU, Kalman et tracker final sur les 4 détections : HOTA, IDF1, IDSW, FPS (~2 min) | III, IV |
+| `uv run tune.py` | réglage de l'IoU et de Kalman (~5 min) | III |
+| `uv run analysis.py part3` | changements d'identité classés par cause, figures A et B | III |
+| `uv run analysis.py detections` | boîtes trouvées par chaque détecteur, personnes cachées, figure F | III, IV |
+| `uv run tune_appearance.py hist`, `cnn`, `reid` | réglage de l'apparence sur Yolov5l, vérification sur les autres (~2 min chacun) | IV |
+| `uv run analysis.py appearance` | changements d'identité avec l'apparence, figures C et D | IV |
+| `uv run tune_detections.py` | seuil de confiance et hauteur minimale des boîtes YOLO26x | IV |
+| `uv run tune_appearance.py yolo26x` | tous les trackers sur YOLO26x, avec et sans interpolation | IV |
+| `uv run analysis.py interpolation` | les boîtes interpolées tombent-elles sur une personne ? | IV |
+| `uv run tune_appearance.py grid` | grille de 216 réglages sur YOLO26x + ReID (~10 min) | IV |
+| `uv run analysis.py final` | changements d'identité du tracker final, figures E | IV |
+
+Les descripteurs d'apparence sont mis en cache dans `results/features/` ; sans cache, le
+ReID prend environ 10 min par détecteur. `analysis.py` n'a pas besoin de TrackEval.
 `taskset -c 0-3` garde le tracking sur les cœurs performants (voir « Mesure du FPS ») ;
 sans lui, les scores sont les mêmes, seul le FPS change.
-
-Les images de comparaison IoU / Kalman sont dans `figures/`.
 
 ### Résultats
 
@@ -156,36 +177,61 @@ vérifiée sur les deux autres détections qui n'ont pas servi au choix) :
   qui garde les valeurs de la Partie II. Plusieurs optimums sont au bord de la grille (`max_missed=30`, `std_acc=0.5`,
   `std_meas=10`) : l'optimum réel peut être plus loin.
 
-**Analyse des échecs** (détections Yolov5l, comparaison au gt, voir `figures/`) :
+**Analyse des échecs** (détections Yolov5l, comparaison au gt) :
 
-- Seulement 71 % des boîtes du gt sont retrouvées par le détecteur : c'est la
-  limite principale, identique pour les deux trackers.
-- **Changements d'identité classés par cause** (`uv run figures.py Yolov5l`). Chaque
+- **Détection** (`uv run analysis.py detections`) : seulement 71 % des boîtes du gt sont
+  retrouvées par Yolov5l (IoU ≥ 0.5 ; 64 % pour Yolov5s, 56 % pour public-dataset).
+  C'est la limite principale, la même pour les deux trackers.
+- **Changements d'identité classés par cause** (`uv run analysis.py part3`). Chaque
   personne du gt est suivie avec la même règle d'association que TrackEval : les totaux
-  sont exactement les IDSW du tableau. « Après une disparition » : pendant au moins une
-  frame, aucune boîte du tracker ne couvrait la personne (IoU < 0.5), le plus souvent
-  parce qu'elle était cachée derrière quelqu'un. « Échange » : sans disparition, le
-  nouvel identifiant était juste avant sur une autre personne.
+  sont exactement les IDSW du tableau. « Disparition » : pendant au moins une frame,
+  aucune boîte du tracker ne couvrait la personne (IoU < 0.5), le plus souvent parce
+  qu'elle était cachée derrière quelqu'un. « Échange » : sans disparition, le nouvel
+  identifiant était juste avant sur une autre personne. « Rapide » : la personne se
+  déplace de plus de 2.7 % de sa hauteur par frame, comme les 10 % de boîtes du gt les
+  plus rapides (environ 8 px par frame pour une personne de 300 px).
 
-  | Tracker | IDSW | Disparition 1-5 frames | 6-30 | 31-60 | > 60 | Échange | Autre |
-  |---|---|---|---|---|---|---|---|
-  | IoU | 59 | 6 | 33 | 9 | 5 | 4 | 2 |
-  | Kalman | 52 | 3 | 31 | 9 | 5 | 3 | 1 |
+  | Tracker | IDSW | Disparition 1-5 frames | 6-30 | 31-60 | > 60 | Échange | Autre | Rapide |
+  |---|---|---|---|---|---|---|---|---|
+  | IoU | 59 | 6 | 33 | 9 | 5 | 4 | 2 | 9 |
+  | Kalman | 52 | 3 | 31 | 9 | 5 | 3 | 1 | 9 |
 
 - **Disparition temporaire** : 80 % (IoU) et 87 % (Kalman) des changements arrivent
   après une disparition de plus de 5 frames (`MAX_MISSED_FRAMES`) : la track est déjà
-  supprimée, aucun des deux trackers ne peut garder l'identité (exemple :
-  `figures/B_both_switch_gap35_f141.png`). Kalman gagne surtout sur les disparitions
-  courtes (1-5 frames : 6 → 3), où la prédiction garde la track au bon endroit.
+  supprimée, aucun des deux trackers ne peut garder l'identité. Kalman gagne surtout
+  sur les disparitions courtes (1-5 frames : 6 → 3), où la prédiction garde la track
+  au bon endroit.
 - **Chevauchement** : l'échange direct d'identifiants entre deux personnes visibles qui
   se croisent est rare (4 pour l'IoU, 3 pour Kalman). Le chevauchement agit surtout de
   façon indirecte : la personne de derrière est cachée, n'est plus détectée, et c'est
   la disparition qui casse l'identité. Kalman n'y change presque rien (31 changements
   au lieu de 33 après 6 à 30 frames cachées) : la prédiction ne sert à rien si la track
   est supprimée avant la réapparition.
-- Le mouvement rapide n'explique pas les échecs dans cette séquence.
+- **Mouvement rapide** : 9 changements sur 59 (IoU) et 9 sur 52 (Kalman) arrivent sur
+  une personne rapide, soit 15 à 17 % alors que 10 % des boîtes sont rapides. C'est un
+  léger excès, sur trop peu de cas pour conclure ; ce n'est pas la cause principale.
+  Kalman n'en évite aucun (9 → 9).
 - Un seul run sur une seule séquence : des écarts de 1 à 2 points de HOTA ne sont
   pas forcément significatifs.
+
+**Visualisations** (`uv run analysis.py part3`) : une ligne par tracker (IoU en haut,
+Kalman en bas), recadrées autour de la personne suivie (contour blanc = vérité
+terrain). Pour un changement après une disparition, les colonnes sont la dernière frame
+avant le trou, le milieu du trou et la réapparition ; pour un échange, la frame d'avant,
+la frame de l'échange et 15 frames après. Les exemples sont choisis par une règle fixe :
+le trou le plus long quand un tracker réussit et l'autre échoue, le cas médian quand les
+deux échouent.
+
+- `figures/A_Yolov5l_kalman_keeps_gap10_f377.png` (Kalman aide) : une personne au
+  second plan, en partie cachée derrière une femme qui porte un enfant, n'est plus
+  couverte pendant 10 frames. L'IoU lui donne un nouvel identifiant (86 → 34), Kalman
+  garde 33.
+- `figures/B_Yolov5l_both_switch_gap14_f188.png` (Kalman ne suffit pas) : une femme
+  cachée 14 frames derrière la dame en vert au premier plan. Les deux trackers lui
+  donnent un nouvel identifiant (26 → 42).
+- `figures/B_Yolov5l_both_swap_swap_f444.png` (chevauchement) : dans un groupe serré à
+  l'entrée d'un magasin, les deux trackers mettent sur la personne l'identifiant d'une
+  voisine à la frame 444 (IoU 56 → 95, Kalman 59 → 85).
 
 ### Partie IV : tracker avec apparence
 
@@ -231,45 +277,60 @@ Réglage sur Yolov5l uniquement (`tune_appearance.py`, 40 configurations :
   ferait probablement mieux, mais n'a pas été testé.
 - **Les deux réduisent les changements d'identité** (IDSW) sur les trois
   détections, par exemple 61 → 39 (histogramme) et 61 → 37 (CNN) avec Yolov5s.
-  Sur Yolov5l, d'après notre comparaison au gt, le gain se concentre sur les
-  disparitions de 6 à 30 frames. Au-delà de 30 frames (11 cas), rien ne change :
-  la track est supprimée.
+  Sur Yolov5l, classés par cause (`uv run analysis.py appearance`) :
+
+  | Tracker | IDSW | Disparition 1-5 frames | 6-30 | 31-60 | > 60 | Échange | Autre | Rapide |
+  |---|---|---|---|---|---|---|---|---|
+  | Kalman (Partie II) | 52 | 3 | 31 | 9 | 5 | 3 | 1 | 9 |
+  | Kalman réglé | 41 | 2 | 17 | 8 | 5 | 6 | 3 | 4 |
+  | Apparence, histogramme | 37 | 2 | 17 | 6 | 5 | 6 | 1 | 6 |
+  | Apparence, CNN | 28 | 2 | 9 | 6 | 4 | 6 | 1 | 3 |
+
+  La plus grande partie du gain vient déjà de la mémoire de Kalman réglé (6-30 frames :
+  31 → 17). L'histogramme n'ajoute presque rien (31-60 frames : 8 → 6) ; le CNN réduit
+  encore les disparitions de 6 à 30 frames (17 → 9). Au-delà de 60 frames, rien ne
+  change. Les échanges doublent (3 → 6) dès Kalman réglé, sans apparence : ils viennent
+  du seuil d'IoU plus bas (0.2) et de la mémoire plus longue, pas de l'apparence.
 - **Non résolu** : la détection (DetA reste autour de 47 avec YOLO et 31 avec
   public-dataset). Aucun de ces trackers n'améliore les personnes jamais détectées.
-- **Vitesse** (FPS de tracking seul, Yolov5l) : environ 1230-1300 FPS, proche de
-  Kalman réglé (1500), mais le calcul des descripteurs est à part : le run complet
-  de `main.py` prend environ 11 s (histogramme) et 74 s (CNN) sur 525 frames sans
-  cache, soit environ 45 et 7 images par seconde sur 12 cœurs CPU. Le CNN est donc
-  sous le temps réel.
+- **Vitesse** : le tracking seul (colonne FPS de `tune_appearance.py`) reste proche de
+  Kalman réglé (environ 1500-1650 contre 1800-2000 FPS sur Yolov5l), mais le calcul des
+  descripteurs est à part. Sans cache (fichier `results/features/<descripteur>_Yolov5l.npz`
+  supprimé), `uv run main.py Yolov5l --tracker appearance --descriptor hist` (puis `cnn`)
+  prend environ 8 s et 40 s pour 525 frames, chargement compris, soit environ 70 et 13
+  images par seconde sur CPU. Le CNN est sous le temps réel (30 images par seconde).
 - Un seul run, une seule séquence : les écarts de moins d'un point de HOTA ne sont
   pas forcément significatifs.
 
-**Visualisations** (Yolov5l, `figures/C_*` et `figures/D_*`) : une ligne par
-tracker (Kalman Partie II, Kalman réglé, apparence histogramme, apparence CNN),
-trois colonnes (dernière frame où la personne est vue, milieu de la disparition,
-réapparition). Le contour blanc fin est la vérité terrain de la personne suivie.
+**Visualisations** (`uv run analysis.py appearance`, Yolov5l, même présentation qu'en
+Partie III) : une ligne par tracker (Kalman Partie II, Kalman réglé, apparence
+histogramme, apparence CNN).
 
-- `C_appearance_recovers_gap16_f133.png` : une personne cachée 16 frames derrière
-  un homme. Les deux Kalman lui donnent un nouvel identifiant (6 → 23, 6 → 18),
-  les deux trackers avec apparence gardent 6.
-- `C_appearance_recovers_gap28_f171.png` : une petite fille cachée 28 frames
-  derrière un adulte. Kalman réglé a pourtant aussi une mémoire de 30 frames,
-  mais change d'identifiant (21 → 26) : la track 21 existe encore à la frame 171,
-  mais après 26 frames sans correction sa boîte prédite a dérivé (x = 1312 au lieu
-  de 1344 pour la détection) et l'IoU vaut 0.10, sous le seuil de 0.2. Avec
-  l'apparence, S = 0.5·IoU + 0.5·cos passe le seuil grâce au descripteur : les
-  deux gardent l'identifiant (20 et 19).
-- `D_all_switch_gap35_f141.png` : la même fille, plus tôt, cachée 35 frames.
-  Les quatre trackers lui donnent un nouvel identifiant : la disparition dépasse
-  la mémoire de 30 frames, la track est supprimée avant la réapparition.
-- `D_all_swap_overlap_f102.png` : la fille est devant une autre personne ; à la
-  frame 102 les quatre trackers mettent un autre identifiant sur elle pendant une
-  frame, puis reviennent à 3. L'apparence n'empêche pas ce changement bref.
+- `figures/C_Yolov5l_appearance_keeps_gap37_f155.png` : une personne cachée 37 frames
+  (117 à 155) derrière la dame en vert puis l'homme en bleu. Les deux Kalman lui donnent
+  un nouvel identifiant (6 → 30 et 6 → 23), les deux trackers avec apparence gardent 6.
+- `figures/D_Yolov5l_all_switch_gap34_f168.png` : une personne cachée 34 frames derrière
+  l'homme en bleu. Les quatre trackers échouent, mais pas de la même façon : les deux
+  Kalman perdent la track (23 → 33, 18 → 25) ; avec l'apparence, l'identifiant 6 part
+  sur un homme en pantalon beige, presque à la même place que la personne à la frame
+  133, et la personne reçoit un nouvel identifiant (23 et 22).
 
 ### Partie IV : meilleur détecteur et interpolation
 
-**Détecteur YOLO26x** (`detect.py`, pré-entraîné COCO, images en 1280 px). Le
-seuil de confiance a été choisi sur cette séquence (0.1 à 0.8 testés) : 0.7.
+**Détecteur YOLO26x** (`detect.py`, pré-entraîné COCO, images en 1280 px). Les
+détections de confiance ≥ 0.05 sont dans `det/yolo26x_raw`
+(`uv run detect.py --conf 0.05 --name yolo26x_raw`) ; `det/yolo26x` garde celles de
+confiance ≥ 0.7. Ce seuil a été choisi sur cette séquence (`uv run tune_detections.py`,
+HOTA) :
+
+| Confiance min. | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | **0.7** | 0.8 | 0.9 |
+|---|---|---|---|---|---|---|---|---|---|
+| Détections | 7594 | 6800 | 6270 | 5764 | 5279 | 4783 | 4306 | 3772 | 1811 |
+| Kalman (Partie II) | 37.26 | 38.31 | 39.59 | 40.73 | 41.92 | 43.15 | **44.21** | 43.99 | 26.31 |
+| Kalman réglé | 38.88 | 41.26 | 42.90 | 44.12 | 44.80 | 45.25 | **46.77** | 46.42 | 28.47 |
+
+Trackers sur YOLO26x (`uv run tune_appearance.py yolo26x` ; l'apparence garde les
+réglages trouvés sur Yolov5l) :
 
 | Détections | Tracker | HOTA | DetA | AssA | IDF1 | IDSW |
 |---|---|---|---|---|---|---|
@@ -283,38 +344,52 @@ seuil de confiance a été choisi sur cette séquence (0.1 à 0.8 testés) : 0.7
 
 - Gain de +1.5 point de HOTA (Kalman Partie II) à +2.2 (Kalman réglé), venant du
   DetA (+3). Avec YOLO26x, l'apparence n'apporte plus rien par rapport à Kalman réglé.
-- **Pourquoi le gain est faible** : en comparant les détections au gt, 94 % des
-  boîtes du gt qu'aucun détecteur ne trouve sont couvertes à plus de 50 % par une
-  autre personne (82 % à plus de 80 %) : ce sont des personnes cachées, que le gt
-  annote quand même. Aucun détecteur ne peut les voir. À l'inverse, une bonne
-  partie des « faux positifs » sont de vraies personnes non annotées (au fond, dans
-  les magasins). Filtrer les boîtes de moins de 120 px de haut donne +0.4 HOTA, mais
-  c'est un réglage sur la façon d'annoter cette séquence, il n'est pas gardé.
+- **Pourquoi le gain est faible** (`uv run analysis.py detections`) : YOLO26x trouve
+  72.6 % des boîtes du gt, à peine plus que Yolov5l (71.3 %). 20 % des boîtes du gt ne
+  sont trouvées par aucun des quatre détecteurs ; 94 % d'entre elles sont couvertes à
+  plus de 50 % par une autre personne du gt (74 % à plus de 80 %), contre 38 % (11 %)
+  pour les boîtes trouvées. Ce sont des personnes cachées, que le gt annote quand même :
+  aucun détecteur ne peut les voir.
+- **Beaucoup de « fausses » détections sont de vraies personnes non annotées** : au bord
+  de l'image, derrière les vitrines, dans les magasins
+  (`figures/F_yolo26x_false_detections_f14.png` : blanc = gt, vert = bonne détection,
+  rouge = détection sans personne du gt). Le gt n'annote personne sous 127 px de haut,
+  alors que 17 % des fausses détections de YOLO26x font moins de 120 px. Retirer ces
+  petites boîtes donne +0.4 HOTA (44.59 et 47.18, `tune_detections.py`), mais c'est un
+  réglage sur la façon d'annoter cette séquence : il n'est pas gardé.
 
 **Interpolation des trous** (`--interpolate`) : idée testée pour retrouver les
-personnes cachées, quasiment sans effet (de -0.3 à +0.4 HOTA selon le tracker,
-le DetA baisse). Sur Yolov5l avec l'apparence CNN, seulement 23 % des boîtes
-interpolées sur des trous de 16 à 30 frames tombent sur une personne du gt : la
-plupart des trous appartiennent à des tracks sur des personnes non annotées (les
-deux extrémités du trou ne sont sur le gt que dans 15 % des cas). Les boîtes
-ajoutées sont alors des faux positifs, qui compensent les vraies personnes cachées
-retrouvées.
+personnes cachées, quasiment sans effet (`uv run tune_appearance.py yolo26x` : de -0.03
+à +0.46 HOTA selon le tracker, -0.55 pour le tracker final ; la DetA baisse toujours).
+Avec le tracker final sur YOLO26x (`uv run analysis.py interpolation`), seulement 30 à
+39 % des boîtes ajoutées tombent sur une personne du gt, et les deux extrémités du trou
+ne sont sur une personne du gt que dans 20 à 29 % des cas : la plupart des trous
+appartiennent à des tracks sur des personnes non annotées. Les boîtes ajoutées sont alors surtout des faux
+positifs, qui compensent les vraies personnes cachées retrouvées.
+
+| Trou (frames) | Trous | Deux extrémités sur le gt | Boîtes ajoutées | Dont sur une personne du gt |
+|---|---|---|---|---|
+| 1-5 | 111 | 29 % | 200 | 36 % |
+| 6-15 | 41 | 27 % | 397 | 39 % |
+| 16-30 | 20 | 20 % | 414 | 30 % |
+| 31-60 | 13 | 23 % | 533 | 30 % |
 
 ### Partie IV : vrai modèle de ré-identification (ReID)
 
 Le CNN ImageNet ne se généralisait pas. Il est remplacé par un modèle entraîné à
 distinguer des personnes : YOLO26m-ReID d'Ultralytics (entraîné sur MSMT17, 1041
 identités, entrée 448×448, vecteur de 512), lu avec `onnxruntime`
-(`--descriptor reid`). Même protocole : grille de 40 configurations sur Yolov5l,
-meilleure β = 0.5, seuil 0.3, mémoire 30 (seuil au bord bas de la grille).
+(`--descriptor reid`). Même protocole (`uv run tune_appearance.py reid`) : grille de
+40 configurations sur Yolov5l, meilleure β = 0.5, seuil 0.3, mémoire 30 (seuil au bord
+bas de la grille). Lignes YOLO26x : `uv run tune_appearance.py yolo26x`.
 
 | Détections | Kalman réglé | Apparence histogramme | Apparence CNN | Apparence ReID |
 |---|---|---|---|---|
 | Yolov5l (réglage), HOTA (IDSW) | 44.62 (41) | 45.14 (37) | 46.05 (28) | **47.11** (36) |
 | Yolov5s (vérif.) | 43.97 (61) | 44.36 (39) | 42.05 (37) | **44.91** (34) |
 | public-dataset (vérif.) | 23.71 (183) | 24.21 (161) | 22.81 (181) | **26.06** (143) |
-| YOLO26x | 46.77 (38) | 46.52 (39) | - | **46.82** (34) |
-| YOLO26x + `--interpolate` | 46.90 (34) | 46.58 (35) | - | **47.28** (29) |
+| YOLO26x | 46.77 (38) | 46.52 (39) | 45.20 (30) | **46.82** (34) |
+| YOLO26x + `--interpolate` | 46.90 (34) | 46.58 (35) | 45.17 (30) | **47.28** (29) |
 
 - Le ReID est le meilleur descripteur sur toutes les détections, y compris
   celles qui n'ont pas servi au réglage (+0.9 à +2.4 HOTA par rapport à Kalman
@@ -322,14 +397,26 @@ meilleure β = 0.5, seuil 0.3, mémoire 30 (seuil au bord bas de la grille).
 - Avec YOLO26x, le gain du ReID devient négligeable (+0.05 sans interpolation,
   +0.4 avec) : les gains du détecteur et de l'apparence ne s'additionnent pas.
   Les paramètres ont été réglés sur Yolov5l, pas sur YOLO26x.
-- Coût : environ 150 ms par boîte sur CPU (environ 10 min de descripteurs pour
-  525 frames), très loin du temps réel. Le tracking seul reste à environ 1600 FPS.
+- Coût (tableau du bilan, `evaluate.py`) : environ 1 image par seconde avec le calcul
+  des descripteurs, soit environ 140 ms par boîte avec YOLO26x, très loin du temps
+  réel. Le tracking seul reste à environ 1700 FPS.
 
-**Réglage sur YOLO26x** (216 configurations : β, seuil de S, mémoire, `std_acc`,
-`std_meas`). Meilleure : β = 0.25, seuil 0.15, mémoire 60, `std_acc` 0.25,
-`std_meas` 10 → **49.34 HOTA** (DetA 49.64, AssA 49.44, IDF1 67.40, IDSW 28), contre
-46.82 avec les paramètres réglés sur Yolov5l. Plusieurs configurations voisines
-donnent 49.2-49.3 : ce n'est pas un point isolé.
+**Réglage sur YOLO26x** (`uv run tune_appearance.py grid`, 216 configurations : β,
+seuil de S, mémoire, `std_acc`, `std_meas`) :
+
+| β | Seuil | Mémoire | `std_acc` | `std_meas` | HOTA | AssA | IDF1 | IDSW |
+|---|---|---|---|---|---|---|---|---|
+| 0.5 | 0.4 | 60 | 0.25 | 20 | **49.45** | 49.63 | 66.77 | 40 |
+| **0.25** | **0.15** | **60** | **0.25** | **10** | 49.34 | 49.44 | 67.40 | **28** |
+| 0.25 | 0.4 | 60 | 0.5 | 10 | 49.30 | 48.77 | 67.35 | 38 |
+| 0.5 | 0.4 | 60 | 0.5 | 10 | 49.29 | 48.69 | 66.90 | 36 |
+
+Les dix meilleures configurations sont entre 49.08 et 49.45 : l'optimum est un plateau,
+pas un point isolé. La configuration gardée (en gras, deuxième) a été choisie lors d'une
+première grille ; la grille relancée avec le code final en trouve une autre à +0.11 HOTA,
+un écart du niveau du bruit. Elle est gardée parce qu'elle fait beaucoup moins de
+changements d'identité (28 contre 40) avec un meilleur IDF1. Contre 46.82 avec les
+paramètres réglés sur Yolov5l.
 
 - **Ces paramètres ne se transfèrent pas** : sur Yolov5l, Yolov5s et
   public-dataset, ils font moins bien que les paramètres réglés sur Yolov5l
@@ -337,19 +424,19 @@ donnent 49.2-49.3 : ce n'est pas un point isolé.
   dépendent du détecteur : avec les détections plus propres de YOLO26x, l'IoU
   peut avoir plus de poids (β = 0.25) et le seuil être plus bas.
 - Le score de 49.34 est réglé sur la vérité terrain de la séquence évaluée : il est
-  optimiste. L'optimum est encore au bord de la grille (β, seuil, mémoire).
+  optimiste. L'optimum est encore au bord de la grille (mémoire 60 pour toutes les
+  meilleures, et β ou le seuil à une extrémité).
 - L'interpolation fait baisser ce score (48.79) : avec une mémoire de 60 frames,
   les trous interpolés sont plus longs et plus souvent faux.
 - Effet moyen de chaque paramètre sur la grille : β et le seuil comptent le plus
-  (HOTA moyenne 47.7 / 45.2 / 41.3 pour β = 0.25 / 0.5 / 0.75), la mémoire et le
-  bruit de Kalman beaucoup moins (moins de 0.4 point d'écart moyen).
+  (HOTA moyenne 47.8 / 45.3 / 42.4 pour β = 0.25 / 0.5 / 0.75 ; 43.0 / 43.8 / 46.4 /
+  47.4 pour un seuil de 0.15 / 0.2 / 0.3 / 0.4), la mémoire et le bruit de Kalman
+  beaucoup moins (au plus 0.7 point d'écart moyen). En moyenne un seuil haut est
+  meilleur, mais le meilleur couple est un seuil bas avec β = 0.25 : les deux
+  paramètres ne se règlent pas séparément.
 - Ces valeurs sont les valeurs par défaut de `--tracker appearance` dans `main.py`.
 - Meilleur score obtenu : **49.34 HOTA** (YOLO26x + ReID réglé), contre 42.72 pour
   le Kalman du sujet sur Yolov5l.
-
-Les figures A à D et les analyses d'exploration (part des personnes cachées, boîtes
-interpolées, grilles sur YOLO26x) viennent de scripts qui n'ont pas été conservés ; les
-tableaux de `evaluate.py` et l'analyse de `figures.py` ci-dessous sont reproductibles.
 
 ### Partie IV : bilan avec le protocole de la Partie III
 
@@ -387,36 +474,40 @@ lancement de `uv run evaluate.py` pour tout le tableau.
   Sur les autres détections, ils restent meilleurs que Kalman, mais moins bons que ceux
   réglés sur Yolov5l (voir la section précédente).
 
-**Où il aide et où il ne suffit pas** (`uv run figures.py`, détections YOLO26x, même
-classement des changements d'identité que pour la Partie III) :
+**Où il aide et où il ne suffit pas** (`uv run analysis.py final`, détections YOLO26x,
+même classement des changements d'identité que pour la Partie III) :
 
-| Tracker | IDSW | Disparition 1-5 frames | 6-30 | 31-60 | > 60 | Échange | Autre |
-|---|---|---|---|---|---|---|---|
-| IoU (Partie I) | 58 | 3 | 40 | 11 | 2 | 1 | 1 |
-| Kalman (Partie II) | 57 | 2 | 40 | 11 | 2 | 1 | 1 |
-| Final (Partie IV) | 28 | 2 | 14 | 7 | 2 | 2 | 1 |
+| Tracker | IDSW | Disparition 1-5 frames | 6-30 | 31-60 | > 60 | Échange | Autre | Rapide |
+|---|---|---|---|---|---|---|---|---|
+| IoU (Partie I) | 58 | 3 | 40 | 11 | 2 | 1 | 1 | 9 |
+| Kalman (Partie II) | 57 | 2 | 40 | 11 | 2 | 1 | 1 | 9 |
+| Kalman réglé | 38 | 2 | 21 | 10 | 2 | 2 | 1 | 5 |
+| Final (Partie IV) | 28 | 2 | 14 | 7 | 2 | 2 | 1 | 4 |
 
 - Le gain est là où la Partie III l'annonçait : les disparitions de 6 à 60 frames
-  (51 → 21 changements). La mémoire de 60 frames garde la track, et l'apparence la
-  ré-associe même quand la boîte prédite a trop dérivé pour l'IoU seule.
+  (51 → 21 changements). Kalman réglé en fait déjà une partie (51 → 31) grâce à sa
+  mémoire ; la mémoire de 60 frames et l'apparence ajoutent le reste (31 → 21), même
+  quand la boîte prédite a trop dérivé pour l'IoU seule.
 - Au-delà de 60 frames (2 cas), rien ne change : la track est déjà supprimée. Il reste
   aussi 21 changements entre 6 et 60 frames ; leurs causes n'ont pas été analysées une
   par une.
-- **Les échanges augmentent** (1 → 2 avec YOLO26x, 3 → 6 avec Yolov5l) : quand deux
-  personnes se chevauchent, l'apparence peut faire passer un identifiant d'une personne
-  à l'autre. Hypothèse non vérifiée : le seuil bas (0.15) et l'absence de limite de
-  distance laissent passer des associations portées surtout par l'apparence.
+- **Les échanges** passent de 1 à 2 (et de 3 à 6 avec Yolov5l), mais Kalman réglé, sans
+  apparence, en fait autant : la hausse vient des réglages (seuil plus bas, mémoire plus
+  longue), pas de l'apparence. L'apparence peut quand même causer ses propres échanges
+  (figure ci-dessous) ; il n'y a pas de limite de distance sur une association portée
+  surtout par l'apparence.
 
-Figures (Kalman Partie II en haut, tracker final en bas, contour blanc = la personne
-suivie dans la vérité terrain) :
+Figures (`uv run analysis.py final`, une ligne par tracker : IoU, Kalman Partie II,
+Kalman réglé, tracker final ; contour blanc = la personne suivie dans la vérité terrain) :
 
 - `figures/E_yolo26x_final_keeps_gap53_f372.png` : une personne cachée 53 frames dans
-  la foule (frames 318 à 372). Kalman lui donne un nouvel identifiant (47 → 86), le
-  tracker final garde 11.
+  la foule (frames 318 à 372). L'IoU, Kalman et même Kalman réglé (mémoire de 30
+  frames) lui donnent un nouvel identifiant (47 → 85, 47 → 86, 11 → 52) ; le tracker
+  final garde 11.
 - `figures/E_yolo26x_final_loses_swap_f462.png` : la limite. À la frame 462, l'homme
   en t-shirt blanc croise d'autres personnes ; le tracker final lui donne un identifiant
   qui appartenait à une autre personne (23 → 26) et le garde 15 frames plus tard, alors
-  que Kalman garde 104 tout du long.
+  que les trois autres trackers gardent le leur (103, 104, 28).
 
 ## PyCharm
 
@@ -435,8 +526,10 @@ le même environnement.
 - `Appearance.py` : descripteurs d'apparence (histogramme de couleurs, MobileNetV3, ReID YOLO26m).
 - `detect.py` : détections YOLO26x générées hors ligne (Partie IV).
 - `evaluate.py` : évaluation avec TrackEval (HOTA, IDF1, IDSW, FPS) des trois trackers.
-- `tune.py`, `tune_appearance.py` : recherche d'hyperparamètres (Kalman, puis apparence).
-- `figures.py` : changements d'identité comparés à la vérité terrain, et figures.
+- `tune.py`, `tune_appearance.py`, `tune_detections.py` : recherche d'hyperparamètres
+  (Kalman, apparence, filtrage des détections YOLO26x).
+- `analysis.py` : analyses par rapport à la vérité terrain (changements d'identité,
+  détections manquées, interpolation) et toutes les figures.
 
 Le filtre est implémenté localement avec NumPy, conformément à la partie II
 du sujet (§ 1), puis importé par le tracker comme demandé au § 2.1.

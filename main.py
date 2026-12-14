@@ -5,7 +5,8 @@ Part IV adds an appearance-aware tracker (Kalman + appearance descriptors, longe
 Usage: uv run main.py [Yolov5s|Yolov5l|public-dataset|yolo26x] [--tracker iou|kalman|appearance]
                       [--descriptor hist|cnn|reid] [--interpolate]
                       [--show] [--video out.mp4] [--out file.txt]
-Best tracker: uv run main.py yolo26x --tracker appearance   (HOTA 49.34)
+Default detections: Yolov5l, or yolo26x with --tracker appearance (its settings are tuned on yolo26x).
+Best tracker: uv run main.py --tracker appearance   (HOTA 49.34)
 """
 import argparse
 import os
@@ -270,7 +271,7 @@ def main() -> None:
                         help="iou, iou with Kalman prediction, or Kalman + appearance (Part IV)")
     parser.add_argument("--descriptor", choices=("hist", "cnn", "reid"), default="reid",
                         help="appearance descriptor, only used with --tracker appearance")
-    parser.add_argument("det", nargs="?", default="Yolov5l")
+    parser.add_argument("det", nargs="?", help="detections (default: Yolov5l, yolo26x for appearance)")
     parser.add_argument("--show", action="store_true", help="display frames (q to quit)")
     parser.add_argument("--video", help="save the tracking video to this file")
     parser.add_argument("--out", default="ADL-Rundle-6.txt")
@@ -278,12 +279,13 @@ def main() -> None:
                         help="fill the frames where a track was hidden (Part IV, not drawn in the video)")
     args = parser.parse_args()
     use_kalman = args.tracker != "iou"
+    det = args.det or ("yolo26x" if args.tracker == "appearance" else "Yolov5l")
 
-    detections = load_detections(os.path.join(SEQ_DIR, "det", args.det, "det.txt"))
+    detections = load_detections(os.path.join(SEQ_DIR, "det", det, "det.txt"))
     n_frames = max(detections)
     features = None
     if args.tracker == "appearance":
-        features = get_features(args.det, args.descriptor, detections)
+        features = get_features(det, args.descriptor, detections)
 
     video = None
     rows = []

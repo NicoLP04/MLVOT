@@ -1,7 +1,8 @@
 """Part IV (improved detection): run a recent YOLO offline and save its detections in MOT format.
 
-Usage: uv run detect.py [model] [--imgsz 1280] [--conf 0.3] [--name folder]
+Usage: uv run detect.py [model] [--imgsz 1280] [--conf 0.7] [--name folder]
 Writes ADL-Rundle-6/det/<name>/det.txt, then: uv run main.py <name> --tracker kalman
+det/yolo26x_raw (used by tune_detections.py) = uv run detect.py --conf 0.05 --name yolo26x_raw
 The model weights (COCO-pretrained) are downloaded by ultralytics on first use.
 """
 import argparse

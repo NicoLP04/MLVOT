@@ -9,7 +9,6 @@ __pycache__/
 
 # Sorties du tracker
 results/
-/ADL-Rundle-6.txt
 *.mp4
 
 # Clone externe de TrackEval (voir README)

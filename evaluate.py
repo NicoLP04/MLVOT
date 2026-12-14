@@ -38,12 +38,14 @@ RESULTS_DIR = os.path.join(ROOT, "results")
 
 
 def run_and_save(detector: str, tracker: str, use_kalman: bool, features=None,
-                 fill_gaps: bool = False) -> float:
+                 fill_gaps: bool = False, detections: dict | None = None) -> float:
     """Run a tracker, save its MOT file for TrackEval, return its speed in FPS.
 
-    Only the tracking is timed (no image reading, no drawing).
+    Only the tracking is timed (no image reading, no drawing). `detections` replaces
+    det/<detector>/det.txt (e.g. filtered detections); `detector` then only names the result.
     """
-    detections = load_detections(os.path.join(SEQ_DIR, "det", detector, "det.txt"))
+    if detections is None:
+        detections = load_detections(os.path.join(SEQ_DIR, "det", detector, "det.txt"))
     n_frames = max(detections)
 
     best_time = float("inf")
